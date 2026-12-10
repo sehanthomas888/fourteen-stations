@@ -26,7 +26,9 @@
     try {
       const map = {};
       for (let p = 1; p <= pages; p++) {
-        const d = await load(`/pod/show/${SHOW}/episodes?currentPage=${p}`, d => rows(d).length >= 10 && rows(d).filter(r => r.st === 'Published').every(r => r.id));
+        let d; try { d = await load(`/pod/show/${SHOW}/episodes?currentPage=${p}`, d => rows(d).length >= 1 && rows(d).filter(r => r.st === 'Published').every(r => r.id), 25000); }
+        catch (e) { if (Object.keys(map).length) break; throw e; }  // past the last page: the list comes up empty
+        await sleep(1500);
         for (const r of rows(d)) if (r.st === 'Published' && r.t && !(r.t in map)) map[r.t] = r.id;
       }
       __RW.ids = map; localStorage.__fs_dia_ids = JSON.stringify(map);
