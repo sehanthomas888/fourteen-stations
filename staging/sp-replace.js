@@ -1,0 +1,63 @@
+// Spotify for Creators: replace episode audio in place ("Upload new file" on the episode details page).
+// Same episode ids, so every playlist keeps working. Reads __BASE + 'dia.json' [{t: episode title, src, size}]
+// (curation/stage_dia.py), maps titles to ids from the episodes list (newest published copy of each title), then
+// for each new or changed file: loads the details page in a hidden iframe, sets the audio file input, waits for
+// "Your changes have been saved." Progress in window.__RW; done keys in localStorage.__fs_dia_done.
+// Use: in a creators.spotify.com tab, window.__BASE = 'https://sehanthomas888.github.io/fourteen-stations/staging/';
+//      eval(await (await fetch(__BASE + 'sp-replace.js?v=' + Date.now())).text()); __RWrun();
+(() => {
+  const SHOW = '5m3R9FWYfILrG3DbmHr7Lv', B = window.__BASE;
+  const wk = new Worker(URL.createObjectURL(new Blob(['onmessage=e=>setTimeout(()=>postMessage(e.data.id),e.data.ms)'])));
+  let seq = 0; const cbs = {}; wk.onmessage = e => { cbs[e.data](); delete cbs[e.data]; };
+  const sleep = window.__sleep = ms => new Promise(r => { const id = ++seq; cbs[id] = r; wk.postMessage({id, ms}); });
+  let ifr = document.getElementById('__rwf');
+  if (!ifr) { ifr = document.createElement('iframe'); ifr.id = '__rwf'; ifr.style.cssText = 'position:fixed;left:0;top:0;width:1200px;height:900px;opacity:0.01;z-index:-1'; document.body.appendChild(ifr); }
+  const load = async (url, test, ms = 60000) => { ifr.src = url; const t0 = Date.now(); await sleep(1500);
+    while (Date.now() - t0 < ms) { try { const d = ifr.contentDocument; if (d && test(d)) return d; } catch (e) {} await sleep(700); }
+    throw new Error('timeout ' + url); };
+  const rows = d => [...d.querySelectorAll('button[aria-label^="Show options menu for"]')].map(b => {
+    let r = b; for (let i = 0; i < 8 && r && !/^(TR|LI)$/.test(r.tagName) && r.getAttribute('role') !== 'row'; i++) r = r.parentElement;
+    const a = r && r.querySelector('a[href*="/episode/"][href$="/details"]');
+    return {t: (b.getAttribute('aria-label').match(/^Show options menu for "(.*)"$/) || [])[1], id: a && a.getAttribute('href').split('/episode/')[1].split('/')[0],
+            st: r && (r.innerText.match(/Draft|Published|Scheduled/) || [''])[0]}; });
+  const doneSet = () => new Set(JSON.parse(localStorage.__fs_dia_done || '[]'));
+  window.__RW = {running: true, cur: null, done: 0, fails: {}, log: [], ids: null};
+  window.__RWrun = async (pages = 15) => {
+    try {
+      const map = {};
+      for (let p = 1; p <= pages; p++) {
+        const d = await load(`/pod/show/${SHOW}/episodes?currentPage=${p}`, d => rows(d).length >= 10 && rows(d).filter(r => r.st === 'Published').every(r => r.id));
+        for (const r of rows(d)) if (r.st === 'Published' && r.t && !(r.t in map)) map[r.t] = r.id;
+      }
+      __RW.ids = map; localStorage.__fs_dia_ids = JSON.stringify(map);
+      while (__RW.running) {
+        let man = []; try { man = await (await fetch(B + 'dia.json?v=' + Date.now(), {cache: 'no-store'})).json(); } catch (e) {}
+        const done = doneSet(); const todo = man.filter(it => !done.has(it.t + '|' + it.size) && (__RW.fails[it.t] || 0) < 3);
+        __RW.left = todo.length; __RW.staged = man.length;
+        for (const it of todo) {
+          if (!__RW.running) break; __RW.cur = it.t; const id = map[it.t];
+          try {
+            if (!id) throw new Error('no episode id');
+            const blob = await (await fetch(B + it.src + '?v=' + it.size, {cache: 'no-store'})).blob();
+            if (blob.size !== it.size) throw new Error('stale file ' + blob.size);
+            const dd = await load(`/pod/show/${SHOW}/episode/${id}/details`, d => [...d.querySelectorAll('input[type=file]')].some(i => /m4a/.test(i.accept)) && [...d.querySelectorAll('button')].some(b => b.textContent.trim() === 'Upload new file'));
+            await sleep(1200);
+            const inp = [...dd.querySelectorAll('input[type=file]')].find(i => /m4a/.test(i.accept)); const W = ifr.contentWindow;
+            const dt = new W.DataTransfer(); dt.items.add(new W.File([blob], it.src.split('/').pop(), {type: 'audio/mp4', lastModified: Date.now()}));
+            inp.files = dt.files; inp.dispatchEvent(new W.Event('input', {bubbles: true})); inp.dispatchEvent(new W.Event('change', {bubbles: true}));
+            let ok = false;
+            for (let k = 0; k < 90 && !ok; k++) { await sleep(1000);
+              ok = [...dd.querySelectorAll('[role=status]')].some(s => /changes have been saved/i.test(s.innerText));
+              const err = [...dd.querySelectorAll('[role=alert],[role=status]')].map(s => s.innerText).find(x => /error|failed|went wrong/i.test(x));
+              if (err) throw new Error(err.slice(0, 80)); }
+            if (!ok) throw new Error('no save confirmation');
+            const s = doneSet(); s.add(it.t + '|' + it.size); localStorage.__fs_dia_done = JSON.stringify([...s]);
+            __RW.done++; __RW.log.push([it.t.replace(' · Dec 2026 · ', ' '), 'ok']);
+          } catch (e) { __RW.fails[it.t] = (__RW.fails[it.t] || 0) + 1; __RW.log.push([it.t, e.message]); }
+          await sleep(1500);
+        }
+        __RW.cur = null; await sleep(60000);
+      }
+    } catch (e) { __RW.err = e.message; __RW.running = false; }
+  };
+})();
