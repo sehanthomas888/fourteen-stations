@@ -22,7 +22,7 @@
             st: r && (r.innerText.match(/Draft|Published|Scheduled/) || [''])[0]}; });
   const doneSet = () => new Set(JSON.parse(localStorage.__fs_dia_done || '[]'));
   window.__RW = {running: true, cur: null, done: 0, fails: {}, log: [], ids: null};
-  window.__RWrun = async (pages = 15) => {
+  window.__RWrun = async (pages = 30) => {
     try {
       const map = {};
       for (let p = 1; p <= pages; p++) {
