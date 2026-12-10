@@ -22,19 +22,28 @@
             st: r && (r.innerText.match(/Draft|Published|Scheduled/) || [''])[0]}; });
   const doneSet = () => new Set(JSON.parse(localStorage.__fs_dia_done || '[]'));
   window.__RW = {running: true, cur: null, done: 0, fails: {}, log: [], ids: null};
-  window.__RWrun = async (pages = 30) => {
+  window.__RWrun = async (pages = 60) => {
     try {
-      const map = {};
-      for (let p = 1; p <= pages; p++) {
-        let d; try { d = await load(`/pod/show/${SHOW}/episodes?currentPage=${p}`, d => rows(d).length >= 1 && rows(d).filter(r => r.st === 'Published').every(r => r.id), 25000); }
-        catch (e) { if (Object.keys(map).length) break; throw e; }  // past the last page: the list comes up empty
-        await sleep(1500);
-        for (const r of rows(d)) if (r.st === 'Published' && r.t && !(r.t in map)) map[r.t] = r.id;
-      }
-      __RW.ids = map; localStorage.__fs_dia_ids = JSON.stringify(map);
+      // Episode ids never change, so keep the title -> id map between runs and crawl (newest first) only for titles
+      // still missing. A slow page gets a second try; an empty page means we are past the end of the list.
+      const map = JSON.parse(localStorage.__fs_dia_ids || '{}'); __RW.ids = map;
+      const crawl = async need => {
+        const seen = new Set();
+        for (let p = 1; p <= pages && need.some(t => !seen.has(t)); p++) {
+          let d = null;
+          for (let k = 0; k < 2 && !d; k++) { try { d = await load(`/pod/show/${SHOW}/episodes?currentPage=${p}`, d => rows(d).length >= 1 && rows(d).filter(r => r.st === 'Published').every(r => r.id), 40000); } catch (e) {} }
+          if (!d) break;
+          await sleep(1500); const rs = rows(d); if (!rs.length) break;
+          for (const r of rs) if (r.st === 'Published' && r.t && !seen.has(r.t)) { seen.add(r.t); map[r.t] = r.id; }
+          __RW.page = p;
+        }
+        localStorage.__fs_dia_ids = JSON.stringify(map);
+      };
+      __RW.crawl = crawl;
       while (__RW.running) {
         let man = []; try { man = await (await fetch(B + 'dia.json?v=' + Date.now(), {cache: 'no-store'})).json(); } catch (e) {}
         const done = doneSet(); const todo = man.filter(it => !done.has(it.t + '|' + it.size) && (__RW.fails[it.t] || 0) < 3);
+        const need = todo.filter(it => !map[it.t]).map(it => it.t); if (need.length) await crawl(need);
         __RW.left = todo.length; __RW.staged = man.length;
         for (const it of todo) {
           if (!__RW.running) break; __RW.cur = it.t; const id = map[it.t];
