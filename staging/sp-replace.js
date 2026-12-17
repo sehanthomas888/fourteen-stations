@@ -66,20 +66,23 @@
             // press Save, then reload the details page and check the title stuck.
             if (it.nt) {
               const url = `/pod/show/${SHOW}/episode/${id}/details`;
-              let d2 = await load(url, d => d.querySelector('#title-input')?.value && [...d.querySelectorAll('button')].some(b => b.textContent.trim() === 'Save'));
-              await sleep(1200);
-              const ti = d2.querySelector('#title-input');
-              if (ti.value !== it.nt) {
-                Object.getOwnPropertyDescriptor(W.HTMLInputElement.prototype, 'value').set.call(ti, it.nt);
-                ti.dispatchEvent(new W.Event('input', {bubbles: true})); ti.dispatchEvent(new W.Event('change', {bubbles: true}));
-                const sv = () => [...d2.querySelectorAll('button')].find(b => b.textContent.trim() === 'Save');
-                for (let k = 0; k < 20 && sv().disabled; k++) await sleep(500);
-                if (sv().disabled) throw new Error('Save stayed disabled for the title');
+              // the page re-renders after an upload, so always query the iframe's live document
+              const doc = () => ifr.contentDocument, W2 = () => ifr.contentWindow;
+              const sv = () => [...(doc()?.querySelectorAll('button') || [])].find(b => b.textContent.trim() === 'Save');
+              const ti = () => doc()?.querySelector('#title-input');
+              await load(url, d => d.querySelector('#title-input')?.value && [...d.querySelectorAll('button')].some(b => b.textContent.trim() === 'Save'));
+              await sleep(2500);
+              if (ti().value !== it.nt) {
+                Object.getOwnPropertyDescriptor(W2().HTMLInputElement.prototype, 'value').set.call(ti(), it.nt);
+                ti().dispatchEvent(new (W2().Event)('input', {bubbles: true})); ti().dispatchEvent(new (W2().Event)('change', {bubbles: true}));
+                for (let k = 0; k < 20 && !(sv() && !sv().disabled); k++) await sleep(500);
+                if (!sv() || sv().disabled) throw new Error('Save stayed disabled for the title');
                 sv().click();
-                for (let k = 0; k < 60 && !sv().disabled; k++) await sleep(1000);
+                for (let k = 0; k < 60 && sv() && !sv().disabled; k++) await sleep(1000);
                 await sleep(2000);
-                d2 = await load(url, d => d.querySelector('#title-input')?.value);
-                if (d2.querySelector('#title-input').value !== it.nt) throw new Error('title did not save');
+                await load(url + '?r=' + Date.now(), d => d.querySelector('#title-input')?.value);
+                await sleep(1500);
+                if (ti().value !== it.nt) throw new Error('title did not save: ' + ti().value);
               }
               map[it.nt] = id; localStorage.__fs_dia_ids = JSON.stringify(map);
             }
